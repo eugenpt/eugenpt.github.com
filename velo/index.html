@@ -37,6 +37,9 @@ button:disabled { opacity:.4; cursor:default; }
 #toggle { background:var(--green); color:#17200e; border-color:transparent; }
 #toggle.running { background:var(--ink); }
 footer { display:flex; justify-content:space-between; align-items:center; gap:10px; color:var(--muted); font-size:12px; min-height:24px; }
+.settings { display:flex; align-items:center; gap:14px; }
+#gpsStandby { min-height:32px; font-size:12px; border:0; background:transparent; color:var(--muted); padding:0; white-space:nowrap; }
+#gpsStandby[aria-pressed="true"] { color:var(--green); }
 #wake { min-height:32px; font-size:12px; border:0; background:transparent; color:var(--muted); padding:0; white-space:nowrap; }
 #notice { margin:0; font-size:13px; color:var(--amber); line-height:1.4; }
 #notice:empty { display:none; }
@@ -54,7 +57,9 @@ footer { display:flex; justify-content:space-between; align-items:center; gap:10
  .unit,.label { font-size:12px; }
  button { min-height:44px; font-size:16px; border-radius:11px; }
  footer { min-height:16px; }
- #wake { min-height:20px; }
+ #wake,#gpsStandby { min-height:24px; }
+}
+@media (max-width:480px) { footer { flex-wrap:wrap; } .settings { justify-content:space-between; flex:1; }
 }
 </style>
 </head>
@@ -69,7 +74,7 @@ footer { display:flex; justify-content:space-between; align-items:center; gap:10
 </section>
 <p id="notice" role="alert"></p>
 <div class="controls"><button id="toggle">Start ride</button><button id="reset" disabled>Reset</button></div>
-<footer><span id="rideState">Ready · GPS only · no upload</span><button id="wake" aria-pressed="true">Screen on: enabled</button></footer>
+<footer><span id="rideState">Ready · GPS only · no upload</span><div class="settings"><button id="gpsStandby" aria-pressed="false">GPS standby: off</button><button id="wake" aria-pressed="true">Screen on: enabled</button></div></footer>
 </main>
 <script>
 'use strict';
@@ -77,24 +82,25 @@ const $ = id => document.getElementById(id);
 const MAX_ACCURACY = 35, STALE_MS = 10000, GAP_MS = 20000;
 let active = false, startedAt = 0, accumulatedMs = 0, meters = 0;
 let watch = null, generation = 0, anchor = null, lastFix = null, lastGoodAt = 0, currentMps = 0;
-let wakeLock = null, wantsWake = true, wakePending = false, gpsState = 'idle';
+let wakeLock = null, wantsWake = true, wakePending = false, gpsState = 'idle', wantsStandby = false;
+function gpsWanted() { return active || wantsStandby; }
 function status(state,text) { gpsState=state; $('status').dataset.state=state; $('statusText').textContent=text; }
 function elapsedMs() { return accumulatedMs + (active ? Math.max(0,Date.now()-startedAt) : 0); }
 function timeString(ms) { const s=Math.floor(ms/1000); return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(n=>String(n).padStart(2,'0')).join(':'); }
 function render() {
  const ms=elapsedMs();
- $('speed').textContent=active && (!lastGoodAt || Date.now()-lastGoodAt>STALE_MS) ? '—' : (currentMps*3.6).toFixed(1);
+ $('speed').textContent=gpsWanted() && (!lastGoodAt || Date.now()-lastGoodAt>STALE_MS) ? '—' : (currentMps*3.6).toFixed(1);
  $('avg').textContent=(ms>0 ? meters/ms*3600 : 0).toFixed(1);
  $('distance').textContent=(meters/1000).toFixed(2);
  $('elapsed').textContent=timeString(ms);
- if(active && lastGoodAt && Date.now()-lastGoodAt>STALE_MS && gpsState==='good') status('wait','GPS signal lost');
+ if(gpsWanted() && lastGoodAt && Date.now()-lastGoodAt>STALE_MS && gpsState==='good') status('wait','GPS signal lost');
 }
 function radians(x) { return x*Math.PI/180; }
 function haversine(a,b) { const dlat=radians(b.lat-a.lat),dlon=radians(b.lon-a.lon); const h=Math.sin(dlat/2)**2+Math.cos(radians(a.lat))*Math.cos(radians(b.lat))*Math.sin(dlon/2)**2; return 6371000*2*Math.asin(Math.sqrt(Math.min(1,h))); }
 function onFix(p) {
- if(!active) return;
+ if(!gpsWanted()) return;
  const c=p.coords, t=p.timestamp, now=Date.now();
- if(!Number.isFinite(t) || now-t>STALE_MS || t<startedAt-1000 || (lastFix && t<=lastFix.t)) return;
+ if(!Number.isFinite(t) || now-t>STALE_MS || (lastFix && t<=lastFix.t)) return;
  if(!Number.isFinite(c.accuracy) || c.accuracy>MAX_ACCURACY || !Number.isFinite(c.latitude) || !Number.isFinite(c.longitude)) { status('wait','Weak GPS · ±'+Math.round(c.accuracy)+' m'); return; }
  const fix={lat:c.latitude,lon:c.longitude,acc:c.accuracy,t};
  const nativeSpeed=Number.isFinite(c.speed) && c.speed>=0 && c.speed<=45 ? c.speed : null;
@@ -108,7 +114,8 @@ function onFix(p) {
    estimatedSpeed=d>=threshold ? d/dt : 0;
  }
  lastFix=fix; lastGoodAt=now;
- if(!anchor) anchor=fix;
+ if(!active || t<startedAt) anchor=null;
+ else if(!anchor) anchor=fix;
  else {
    const dt=(t-anchor.t)/1000, d=haversine(anchor,fix);
    const threshold=nativeSpeed!==null && nativeSpeed>=0.7 ? Math.max(2,Math.min(6,0.25*Math.max(anchor.acc,fix.acc))) : Math.max(4,Math.min(15,0.65*Math.max(anchor.acc,fix.acc)));
@@ -121,25 +128,46 @@ function onFix(p) {
  status('good','GPS ±'+Math.round(fix.acc)+' m'); $('notice').textContent=''; render();
 }
 function onError(e) {
- if(!active) return;
- if(e.code===1) { pause(); status('bad','GPS denied'); $('notice').textContent='Location access is required. Allow location in browser settings, then resume.'; }
+ if(!gpsWanted()) return;
+ if(e.code===1) { wantsStandby=false; if(active) pause(); else stopGPS(); updateControls(); status('bad','GPS denied'); $('notice').textContent='Location access is required. Allow location in browser settings, then try again.'; }
  else { status('wait',e.code===3?'Waiting for GPS':'GPS unavailable'); $('notice').textContent='Move outdoors for a clearer satellite signal.'; }
 }
-function updateControls() { $('toggle').textContent=active?'Pause':accumulatedMs>0?'Resume':'Start ride'; $('toggle').classList.toggle('running',active); $('reset').disabled=active || (!accumulatedMs && !meters); $('rideState').textContent=active?'Recording · elapsed includes stops':accumulatedMs>0?'Paused · ride retained':'Ready · GPS only · no upload'; }
+function updateControls() { $('toggle').textContent=active?'Pause':accumulatedMs>0?'Resume':'Start ride'; $('toggle').classList.toggle('running',active); $('reset').disabled=active || (!accumulatedMs && !meters); $('rideState').textContent=active?'Recording · elapsed includes stops':accumulatedMs>0?'Paused · ride retained':'Ready · GPS only · no upload'; $('gpsStandby').textContent='GPS standby: '+(wantsStandby?'on':'off'); $('gpsStandby').setAttribute('aria-pressed',String(wantsStandby)); }
 function updateWakeLabel() { $('wake').textContent=!('wakeLock' in navigator)?'Screen lock: system':!wantsWake?'Screen on: off':wakeLock?'Screen on: active':'Screen on: enabled'; $('wake').setAttribute('aria-pressed',String(wantsWake)); }
 async function requestWake() { if(!active || !wantsWake || wakeLock || wakePending || document.visibilityState!=='visible' || !('wakeLock' in navigator)) return; wakePending=true; try { const lock=await navigator.wakeLock.request('screen'); if(!active || !wantsWake) { await lock.release(); return; } wakeLock=lock; lock.addEventListener('release',()=>{ if(wakeLock===lock) wakeLock=null; updateWakeLabel(); }); } catch(e) {} finally { wakePending=false; updateWakeLabel(); } }
 async function releaseWake() { const lock=wakeLock; wakeLock=null; if(lock) try { await lock.release(); } catch(e) {} updateWakeLabel(); }
-function start() {
- if(!window.isSecureContext || !navigator.geolocation) { status('bad','GPS unavailable'); $('notice').textContent='Open this page on an HTTPS website (or localhost). Local file previews may block GPS.'; return; }
- active=true; startedAt=Date.now(); anchor=null; lastFix=null; lastGoodAt=0; currentMps=0; $('notice').textContent=''; status('wait','Acquiring GPS…');
+function stopGPS() {
+ generation++; if(watch!==null) navigator.geolocation.clearWatch(watch);
+ watch=null; anchor=null; lastFix=null; lastGoodAt=0; currentMps=0;
+ status('idle',active?'GPS idle':accumulatedMs>0?'GPS paused':'GPS idle');
+}
+function ensureGPS() {
+ if(watch!==null) return true;
+ if(!window.isSecureContext || !navigator.geolocation) { status('bad','GPS unavailable'); $('notice').textContent='Open this page over HTTPS and enable location access.'; return false; }
+ $('notice').textContent=''; status('wait','Acquiring GPS…');
  const session=++generation;
- try { watch=navigator.geolocation.watchPosition(p=>{if(session===generation)onFix(p);},e=>{if(session===generation)onError(e);},{enableHighAccuracy:true,maximumAge:0,timeout:15000}); }
- catch(e) { pause(); status('bad','GPS unavailable'); $('notice').textContent=e.message; return; }
+ try { watch=navigator.geolocation.watchPosition(p=>{if(session===generation)onFix(p);},e=>{if(session===generation)onError(e);},{enableHighAccuracy:true,maximumAge:0,timeout:15000}); return true; }
+ catch(e) { status('bad','GPS unavailable'); $('notice').textContent=e.message; return false; }
+}
+function start() {
+ active=true; startedAt=Date.now(); anchor=null;
+ if(!ensureGPS()) { active=false; startedAt=0; wantsStandby=false; updateControls(); render(); return; }
  updateControls(); render(); requestWake();
 }
-function pause() { if(!active)return; accumulatedMs=elapsedMs(); active=false; generation++; if(watch!==null) navigator.geolocation.clearWatch(watch); watch=null; anchor=null; lastFix=null; currentMps=0; status('idle','GPS paused'); releaseWake(); updateControls(); render(); }
+function pause() {
+ if(!active)return;
+ accumulatedMs=elapsedMs(); active=false; anchor=null;
+ if(!wantsStandby) stopGPS();
+ releaseWake(); updateControls(); render();
+}
 $('toggle').addEventListener('click',()=>active?pause():start());
-$('reset').addEventListener('click',()=>{ if(active)return; if(!confirm('Reset this ride?'))return; accumulatedMs=0; meters=0; currentMps=0; lastGoodAt=0; $('notice').textContent=''; status('idle','GPS idle'); updateControls(); render(); });
+$('reset').addEventListener('click',()=>{ if(active)return; if(!confirm('Reset this ride?'))return; accumulatedMs=0; meters=0; anchor=null; $('notice').textContent=''; if(!wantsStandby) stopGPS(); updateControls(); render(); });
+$('gpsStandby').addEventListener('click',()=>{
+ wantsStandby=!wantsStandby;
+ if(wantsStandby && !ensureGPS()) wantsStandby=false;
+ else if(!wantsStandby && !active) stopGPS();
+ updateControls(); render();
+});
 $('wake').addEventListener('click',()=>{ wantsWake=!wantsWake; if(wantsWake)requestWake(); else releaseWake(); updateWakeLabel(); });
 document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') { requestWake(); render(); } });
 setInterval(render,250);
