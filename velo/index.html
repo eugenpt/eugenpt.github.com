@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101510">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>VELO · Ride dashboard</title>
+<style>
+:root { color-scheme: dark; --bg:#101510; --panel:#1a231c; --line:#303e32; --ink:#f4f7ef; --muted:#a8b7a7; --green:#c0f56e; --amber:#f8cc79; font-family: system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); min-height:100vh; min-height:100dvh; padding: max(14px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left)); display:flex; justify-content:center; }
+main { width:100%; max-width:860px; min-height:0; display:flex; flex-direction:column; gap:12px; }
+header { display:flex; justify-content:space-between; align-items:center; gap:12px; min-height:30px; }
+.brand { font-size:17px; font-weight:850; letter-spacing:.19em; }
+.status { display:flex; align-items:center; gap:7px; color:var(--muted); font-size:13px; text-align:right; }
+.dot { width:8px; height:8px; flex:none; border-radius:50%; background:var(--muted); }
+.status[data-state="good"] .dot { background:var(--green); }
+.status[data-state="wait"] .dot { background:var(--amber); }
+.status[data-state="bad"] .dot { background:#ff8f88; }
+.metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; flex:1; grid-template-rows:minmax(200px,1.8fr) minmax(100px,1fr) minmax(95px,.85fr); }
+.metric { background:var(--panel); border:1px solid var(--line); border-radius:19px; display:flex; flex-direction:column; justify-content:center; align-items:center; min-width:0; padding:12px 8px; }
+.speed { grid-column:1/-1; background:var(--green); color:#17200e; border-color:transparent; }
+.elapsed { grid-column:1/-1; }
+.label { text-transform:uppercase; letter-spacing:.12em; font-weight:650; font-size:clamp(11px,3vw,15px); color:var(--muted); }
+.speed .label,.speed .unit { color:#40532a; }
+.number { font-size:clamp(38px,12vw,76px); line-height:1.04; font-variant-numeric:tabular-nums; letter-spacing:-.06em; font-weight:760; white-space:nowrap; }
+.speed .number { font-size:clamp(100px,34vw,220px); line-height:.97; font-weight:820; letter-spacing:-.075em; padding-right:.075em; }
+.unit { color:var(--muted); font-size:15px; font-weight:600; }
+.elapsed .number { font-size:clamp(42px,13vw,78px); }
+.controls { display:grid; grid-template-columns:1fr minmax(96px,.36fr); gap:10px; }
+button { appearance:none; border-radius:15px; border:1px solid var(--line); background:var(--panel); color:var(--ink); min-height:64px; font:inherit; font-weight:740; font-size:20px; cursor:pointer; touch-action:manipulation; }
+button:focus-visible { outline:3px solid #fff; outline-offset:3px; }
+button:active { transform:scale(.98); }
+button:disabled { opacity:.4; cursor:default; }
+#toggle { background:var(--green); color:#17200e; border-color:transparent; }
+#toggle.running { background:var(--ink); }
+footer { display:flex; justify-content:space-between; align-items:center; gap:10px; color:var(--muted); font-size:12px; min-height:24px; }
+#wake { min-height:32px; font-size:12px; border:0; background:transparent; color:var(--muted); padding:0; white-space:nowrap; }
+#notice { margin:0; font-size:13px; color:var(--amber); line-height:1.4; }
+#notice:empty { display:none; }
+@media (orientation:landscape) and (max-height:650px) {
+ body { padding-top:max(7px,env(safe-area-inset-top)); padding-bottom:max(7px,env(safe-area-inset-bottom)); }
+ main { max-width:1100px; gap:7px; }
+ header { min-height:22px; }
+ .metrics { grid-template-columns:1.4fr 1fr 1fr; grid-template-rows:1fr 1fr; gap:7px; }
+ .speed { grid-column:1; grid-row:1/3; }
+ .elapsed { grid-column:2/4; grid-row:2; }
+ .metric { padding:5px; border-radius:13px; }
+ .number { font-size:clamp(30px,8vh,60px); }
+ .elapsed .number { font-size:clamp(35px,10vh,70px); }
+ .speed .number { font-size:clamp(65px,27vh,160px); }
+ .unit,.label { font-size:12px; }
+ button { min-height:44px; font-size:16px; border-radius:11px; }
+ footer { min-height:16px; }
+ #wake { min-height:20px; }
+}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand">VELO / RIDE</div><div class="status" id="status" data-state="idle" role="status"><span class="dot"></span><span id="statusText">GPS idle</span></div></header>
+<section class="metrics" aria-label="Ride metrics">
+ <div class="metric speed"><div class="label">Current speed</div><div class="number" id="speed">0.0</div><div class="unit">km/h</div></div>
+ <div class="metric"><div class="label">Average speed</div><div class="number" id="avg">0.0</div><div class="unit">km/h</div></div>
+ <div class="metric"><div class="label">Distance</div><div class="number" id="distance">0.00</div><div class="unit">km</div></div>
+ <div class="metric elapsed"><div class="label">Elapsed time</div><div class="number" id="elapsed">00:00:00</div></div>
+</section>
+<p id="notice" role="alert"></p>
+<div class="controls"><button id="toggle">Start ride</button><button id="reset" disabled>Reset</button></div>
+<footer><span id="rideState">Ready · GPS only · no upload</span><button id="wake" aria-pressed="true">Screen on: enabled</button></footer>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const MAX_ACCURACY = 35, STALE_MS = 10000, GAP_MS = 20000;
+let active = false, startedAt = 0, accumulatedMs = 0, meters = 0;
+let watch = null, generation = 0, anchor = null, lastFix = null, lastGoodAt = 0, currentMps = 0;
+let wakeLock = null, wantsWake = true, wakePending = false, gpsState = 'idle';
+function status(state,text) { gpsState=state; $('status').dataset.state=state; $('statusText').textContent=text; }
+function elapsedMs() { return accumulatedMs + (active ? Math.max(0,Date.now()-startedAt) : 0); }
+function timeString(ms) { const s=Math.floor(ms/1000); return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(n=>String(n).padStart(2,'0')).join(':'); }
+function render() {
+ const ms=elapsedMs();
+ $('speed').textContent=active && (!lastGoodAt || Date.now()-lastGoodAt>STALE_MS) ? '—' : (currentMps*3.6).toFixed(1);
+ $('avg').textContent=(ms>0 ? meters/ms*3600 : 0).toFixed(1);
+ $('distance').textContent=(meters/1000).toFixed(2);
+ $('elapsed').textContent=timeString(ms);
+ if(active && lastGoodAt && Date.now()-lastGoodAt>STALE_MS && gpsState==='good') status('wait','GPS signal lost');
+}
+function radians(x) { return x*Math.PI/180; }
+function haversine(a,b) { const dlat=radians(b.lat-a.lat),dlon=radians(b.lon-a.lon); const h=Math.sin(dlat/2)**2+Math.cos(radians(a.lat))*Math.cos(radians(b.lat))*Math.sin(dlon/2)**2; return 6371000*2*Math.asin(Math.sqrt(Math.min(1,h))); }
+function onFix(p) {
+ if(!active) return;
+ const c=p.coords, t=p.timestamp, now=Date.now();
+ if(!Number.isFinite(t) || now-t>STALE_MS || t<startedAt-1000 || (lastFix && t<=lastFix.t)) return;
+ if(!Number.isFinite(c.accuracy) || c.accuracy>MAX_ACCURACY || !Number.isFinite(c.latitude) || !Number.isFinite(c.longitude)) { status('wait','Weak GPS · ±'+Math.round(c.accuracy)+' m'); return; }
+ const fix={lat:c.latitude,lon:c.longitude,acc:c.accuracy,t};
+ const nativeSpeed=Number.isFinite(c.speed) && c.speed>=0 && c.speed<=45 ? c.speed : null;
+ const prior=lastFix;
+ if(prior && t-prior.t>GAP_MS) anchor=null;
+ let estimatedSpeed=0;
+ if(prior && t-prior.t<=GAP_MS) {
+   const dt=(t-prior.t)/1000, d=haversine(prior,fix);
+   const threshold=Math.max(3,Math.min(12,0.5*Math.max(prior.acc,fix.acc)));
+   if(d/dt>45 && d>threshold) { status('wait','GPS jump ignored'); return; }
+   estimatedSpeed=d>=threshold ? d/dt : 0;
+ }
+ lastFix=fix; lastGoodAt=now;
+ if(!anchor) anchor=fix;
+ else {
+   const dt=(t-anchor.t)/1000, d=haversine(anchor,fix);
+   const threshold=nativeSpeed!==null && nativeSpeed>=0.7 ? Math.max(2,Math.min(6,0.25*Math.max(anchor.acc,fix.acc))) : Math.max(4,Math.min(15,0.65*Math.max(anchor.acc,fix.acc)));
+   if(nativeSpeed!==null && nativeSpeed<0.7) { anchor=fix; }
+   else if(dt>0 && d>=threshold && d/dt<=45) { meters+=d; if(nativeSpeed===null) estimatedSpeed=d/dt; anchor=fix; }
+   else if(dt>0 && d/dt>45 && d>=threshold) { anchor=fix; }
+ }
+ const measured=nativeSpeed===null ? estimatedSpeed : nativeSpeed;
+ currentMps=measured<0.5 ? 0 : measured;
+ status('good','GPS ±'+Math.round(fix.acc)+' m'); $('notice').textContent=''; render();
+}
+function onError(e) {
+ if(!active) return;
+ if(e.code===1) { pause(); status('bad','GPS denied'); $('notice').textContent='Location access is required. Allow location in browser settings, then resume.'; }
+ else { status('wait',e.code===3?'Waiting for GPS':'GPS unavailable'); $('notice').textContent='Move outdoors for a clearer satellite signal.'; }
+}
+function updateControls() { $('toggle').textContent=active?'Pause':accumulatedMs>0?'Resume':'Start ride'; $('toggle').classList.toggle('running',active); $('reset').disabled=active || (!accumulatedMs && !meters); $('rideState').textContent=active?'Recording · elapsed includes stops':accumulatedMs>0?'Paused · ride retained':'Ready · GPS only · no upload'; }
+function updateWakeLabel() { $('wake').textContent=!('wakeLock' in navigator)?'Screen lock: system':!wantsWake?'Screen on: off':wakeLock?'Screen on: active':'Screen on: enabled'; $('wake').setAttribute('aria-pressed',String(wantsWake)); }
+async function requestWake() { if(!active || !wantsWake || wakeLock || wakePending || document.visibilityState!=='visible' || !('wakeLock' in navigator)) return; wakePending=true; try { const lock=await navigator.wakeLock.request('screen'); if(!active || !wantsWake) { await lock.release(); return; } wakeLock=lock; lock.addEventListener('release',()=>{ if(wakeLock===lock) wakeLock=null; updateWakeLabel(); }); } catch(e) {} finally { wakePending=false; updateWakeLabel(); } }
+async function releaseWake() { const lock=wakeLock; wakeLock=null; if(lock) try { await lock.release(); } catch(e) {} updateWakeLabel(); }
+function start() {
+ if(!window.isSecureContext || !navigator.geolocation) { status('bad','GPS unavailable'); $('notice').textContent='Open this page on an HTTPS website (or localhost). Local file previews may block GPS.'; return; }
+ active=true; startedAt=Date.now(); anchor=null; lastFix=null; lastGoodAt=0; currentMps=0; $('notice').textContent=''; status('wait','Acquiring GPS…');
+ const session=++generation;
+ try { watch=navigator.geolocation.watchPosition(p=>{if(session===generation)onFix(p);},e=>{if(session===generation)onError(e);},{enableHighAccuracy:true,maximumAge:0,timeout:15000}); }
+ catch(e) { pause(); status('bad','GPS unavailable'); $('notice').textContent=e.message; return; }
+ updateControls(); render(); requestWake();
+}
+function pause() { if(!active)return; accumulatedMs=elapsedMs(); active=false; generation++; if(watch!==null) navigator.geolocation.clearWatch(watch); watch=null; anchor=null; lastFix=null; currentMps=0; status('idle','GPS paused'); releaseWake(); updateControls(); render(); }
+$('toggle').addEventListener('click',()=>active?pause():start());
+$('reset').addEventListener('click',()=>{ if(active)return; if(!confirm('Reset this ride?'))return; accumulatedMs=0; meters=0; currentMps=0; lastGoodAt=0; $('notice').textContent=''; status('idle','GPS idle'); updateControls(); render(); });
+$('wake').addEventListener('click',()=>{ wantsWake=!wantsWake; if(wantsWake)requestWake(); else releaseWake(); updateWakeLabel(); });
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') { requestWake(); render(); } });
+setInterval(render,250);
+updateControls(); updateWakeLabel(); render();
+</script>
+</body>
+</html>
